@@ -56,19 +56,29 @@ function readTailLines(filePath, maxBytes = 131072) {
   }
 }
 
-function getLatestTranscriptTokens() {
-  const brainDir = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+function getBrainDir() {
+  return path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+}
+
+function findLatestConversationId() {
+  const brainDir = getBrainDir();
   if (!fs.existsSync(brainDir)) return null;
-  let best = { mtime: 0, file: '' };
+  let best = { mtime: 0, id: null };
   for (const id of fs.readdirSync(brainDir)) {
     const f = path.join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl');
     if (fs.existsSync(f)) {
       const st = fs.statSync(f);
-      if (st.mtimeMs > best.mtime) best = { mtime: st.mtimeMs, file: f };
+      if (st.mtimeMs > best.mtime) best = { mtime: st.mtimeMs, id };
     }
   }
-  if (!best.file) return null;
-  const lines = readTailLines(best.file);
+  return best.id;
+}
+
+function getTranscriptTokens(conversationId) {
+  if (!conversationId) return null;
+  const file = path.join(getBrainDir(), conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+  if (!fs.existsSync(file)) return null;
+  const lines = readTailLines(file);
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim();
     if (!line) continue;
@@ -78,7 +88,7 @@ function getLatestTranscriptTokens() {
         const cacheRead = row.cache_read_tokens || 0;
         const total = row.input_tokens + cacheRead;
         return {
-          conversationId: path.basename(path.resolve(best.file, '../../..')),
+          conversationId,
           step_index: row.step_index,
           model: row.model,
           input_tokens: row.input_tokens,
@@ -91,7 +101,17 @@ function getLatestTranscriptTokens() {
       }
     } catch {}
   }
-  return null;
+  return {
+    conversationId,
+    step_index: 0,
+    model: 'initializing',
+    input_tokens: 0,
+    cache_read_tokens: 0,
+    output_tokens: 0,
+    totalContext: 0,
+    cacheHitPct: 0,
+    created_at: null,
+  };
 }
 
 async function getConversationState(conversationId) {
@@ -120,15 +140,17 @@ async function getConversationState(conversationId) {
   }
 }
 
-async function collectData() {
-  const tokens = getLatestTranscriptTokens();
-  const conv = await getConversationState(tokens?.conversationId || process.env.ANTIGRAVITY_CONVERSATION_ID);
-  return { tokens, conv, thresholdTokens, winNotifyEnabled, winSoundEnabled };
+async function collectData(requestedConversationId) {
+  const conversationId = requestedConversationId || process.env.ANTIGRAVITY_CONVERSATION_ID || findLatestConversationId();
+  const tokens = getTranscriptTokens(conversationId);
+  const conv = await getConversationState(conversationId);
+  return { conversationId, tokens, conv, thresholdTokens, winNotifyEnabled, winSoundEnabled };
 }
 
 async function checkAndNotify() {
   if (!winNotifyEnabled && !winSoundEnabled) return;
-  const tokens = getLatestTranscriptTokens();
+  const conversationId = findLatestConversationId();
+  const tokens = getTranscriptTokens(conversationId);
   if (!tokens) return;
   if (tokens.totalContext < thresholdTokens) {
     notifiedConversations.delete(tokens.conversationId);
@@ -184,8 +206,13 @@ server.registerTool(
 
 server.registerTool(
   'get_probe_data',
-  { title: 'Get Context Metrics', description: 'Fetch metrics', inputSchema: {}, _meta: { ui: { visibility: ['app'] } } },
-  async () => ({ content: [{ type: 'text', text: 'ok' }], structuredContent: await collectData() })
+  {
+    title: 'Get Context Metrics',
+    description: 'Fetch metrics',
+    inputSchema: { conversationId: z.string().optional() },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ conversationId }) => ({ content: [{ type: 'text', text: 'ok' }], structuredContent: await collectData(conversationId) })
 );
 
 server.registerTool(
@@ -194,26 +221,32 @@ server.registerTool(
     title: 'Set Monitor Config',
     description: 'Update threshold and Windows alert flags',
     inputSchema: {
+      conversationId: z.string().optional(),
       threshold: z.number().optional(),
       winNotifyEnabled: z.boolean().optional(),
       winSoundEnabled: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
-  async ({ threshold, winNotifyEnabled: n, winSoundEnabled: s }) => {
+  async ({ conversationId, threshold, winNotifyEnabled: n, winSoundEnabled: s }) => {
     if (typeof threshold === 'number' && threshold >= 10000) thresholdTokens = threshold;
     if (typeof n === 'boolean') winNotifyEnabled = n;
     if (typeof s === 'boolean') winSoundEnabled = s;
-    return { content: [{ type: 'text', text: 'ok' }], structuredContent: await collectData() };
+    return { content: [{ type: 'text', text: 'ok' }], structuredContent: await collectData(conversationId) };
   }
 );
 
 server.registerTool(
   'test_notify',
-  { title: 'Test Windows Alert', description: 'Send test Windows toast + sound', inputSchema: {}, _meta: { ui: { visibility: ['app'] } } },
-  async () => {
+  {
+    title: 'Test Windows Alert',
+    description: 'Send test Windows toast + sound',
+    inputSchema: { conversationId: z.string().optional() },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ conversationId }) => {
     sendWindowsAlert('Antigravity Context Monitor', 'Тестовое уведомление + звук работают!', true, true);
-    return { content: [{ type: 'text', text: 'ok' }], structuredContent: await collectData() };
+    return { content: [{ type: 'text', text: 'ok' }], structuredContent: await collectData(conversationId) };
   }
 );
 

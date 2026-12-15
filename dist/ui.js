@@ -23760,6 +23760,7 @@ container holding the app. Specify either width or maxWidth, and either height o
   var app = new i({ name: "ContextMonitor", version: "0.4.0" }, {});
   var chatRemindEnabled = true;
   var chatReminded = false;
+  var pinnedConversationId = null;
   function copyText(text) {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {
@@ -23799,6 +23800,9 @@ container holding the app. Specify either width or maxWidth, and either height o
   }
   function render(data) {
     if (!data) return;
+    const dataCid = data.conversationId || data.tokens?.conversationId || null;
+    if (!pinnedConversationId && dataCid) pinnedConversationId = dataCid;
+    if (pinnedConversationId && dataCid && dataCid !== pinnedConversationId) return;
     const root = document.getElementById("root");
     const tok = data.tokens;
     const conv = data.conv;
@@ -23809,7 +23813,9 @@ container holding the app. Specify either width or maxWidth, and either height o
     const rem1m = Math.max(0, 1e6 - total);
     const isIdle = !conv || conv.runState === "RUN_STATE_IDLE";
     const overThreshold = total >= threshold;
-    void maybeRemindInChat(total, threshold, isIdle);
+    if (pinnedConversationId && dataCid === pinnedConversationId) {
+      void maybeRemindInChat(total, threshold, isIdle);
+    }
     const barColor = total >= 5e5 ? "#ef4444" : overThreshold ? "#f59e0b" : "#3b82f6";
     const stateLabel = conv?.runState === "RUN_STATE_RUNNING" ? "RUNNING" : "IDLE";
     const stateColor = conv?.runState === "RUN_STATE_RUNNING" ? "#3b82f6" : "#10b981";
@@ -23878,15 +23884,27 @@ container holding the app. Specify either width or maxWidth, and either height o
       });
     };
     document.getElementById("btn-test").onclick = async () => {
-      await app.callServerTool({ name: "test_notify", arguments: {} });
+      await app.callServerTool({ name: "test_notify", arguments: pinnedConversationId ? { conversationId: pinnedConversationId } : {} });
       document.getElementById("status").textContent = "\u041E\u0442\u043F\u0440\u0430\u0432\u043B\u0435\u043D \u0442\u0435\u0441\u0442\u043E\u0432\u044B\u0439 Windows Toast + \u0437\u0432\u0443\u043A!";
     };
     document.getElementById("chk-toast").onchange = async (e) => {
-      const res = await app.callServerTool({ name: "set_config", arguments: { winNotifyEnabled: e.target.checked } });
+      const res = await app.callServerTool({
+        name: "set_config",
+        arguments: {
+          ...pinnedConversationId ? { conversationId: pinnedConversationId } : {},
+          winNotifyEnabled: e.target.checked
+        }
+      });
       render(res.structuredContent);
     };
     document.getElementById("chk-sound").onchange = async (e) => {
-      const res = await app.callServerTool({ name: "set_config", arguments: { winSoundEnabled: e.target.checked } });
+      const res = await app.callServerTool({
+        name: "set_config",
+        arguments: {
+          ...pinnedConversationId ? { conversationId: pinnedConversationId } : {},
+          winSoundEnabled: e.target.checked
+        }
+      });
       render(res.structuredContent);
     };
     document.getElementById("chk-chat").onchange = (e) => {
@@ -23895,12 +23913,23 @@ container holding the app. Specify either width or maxWidth, and either height o
     document.querySelectorAll(".th-btn").forEach((btn) => {
       btn.onclick = async () => {
         const v2 = Number(btn.dataset.v);
-        const res = await app.callServerTool({ name: "set_config", arguments: { threshold: v2 } });
+        const res = await app.callServerTool({
+          name: "set_config",
+          arguments: {
+            ...pinnedConversationId ? { conversationId: pinnedConversationId } : {},
+            threshold: v2
+          }
+        });
         render(res.structuredContent);
       };
     });
   }
-  app.ontoolresult = (result) => render(result.structuredContent);
+  app.ontoolresult = (result) => {
+    const sc = result.structuredContent;
+    const cid = sc?.conversationId || sc?.tokens?.conversationId;
+    if (cid) pinnedConversationId = cid;
+    render(sc);
+  };
   app.onhostcontextchanged = (ctx) => {
     if (ctx.theme) kQ(ctx.theme);
     if (ctx.styles?.variables) bQ(ctx.styles.variables);
@@ -23912,11 +23941,15 @@ container holding the app. Specify either width or maxWidth, and either height o
     if (ctx?.styles?.variables) bQ(ctx.styles.variables);
     const poll = async () => {
       try {
-        const res = await app.callServerTool({ name: "get_probe_data", arguments: {} });
+        const res = await app.callServerTool({
+          name: "get_probe_data",
+          arguments: pinnedConversationId ? { conversationId: pinnedConversationId } : {}
+        });
         render(res.structuredContent);
       } catch {
       }
     };
+    await new Promise((r) => setTimeout(r, 200));
     await poll();
     setInterval(poll, 2500);
   }
