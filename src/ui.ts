@@ -8,6 +8,7 @@ const app = new App({ name: 'ContextMonitor', version: '0.4.0' }, {});
 let chatRemindEnabled = true;
 let chatReminded = false;
 let pinnedConversationId: string | null = null;
+let consecutiveIdlePolls = 0;
 
 function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -29,9 +30,15 @@ function fmt(n: number) {
 async function maybeRemindInChat(total: number, threshold: number, isIdle: boolean) {
   if (total < threshold) {
     chatReminded = false;
+    consecutiveIdlePolls = 0;
     return;
   }
-  if (!chatRemindEnabled || !isIdle || chatReminded) return;
+  if (!isIdle) {
+    consecutiveIdlePolls = 0;
+    return;
+  }
+  consecutiveIdlePolls += 1;
+  if (!chatRemindEnabled || chatReminded || consecutiveIdlePolls < 2) return;
   if (!app.getHostCapabilities()?.message) return;
   chatReminded = true;
   try {
@@ -61,7 +68,7 @@ function render(data: any) {
   const pctThresh = Math.min(100, Math.round((total / threshold) * 100));
   const pct1m = ((total / 1_000_000) * 100).toFixed(1);
   const rem1m = Math.max(0, 1_000_000 - total);
-  const isIdle = !conv || conv.runState === 'RUN_STATE_IDLE';
+  const isIdle = conv?.runState === 'RUN_STATE_IDLE';
   const overThreshold = total >= threshold;
 
   if (pinnedConversationId && dataCid === pinnedConversationId) {
@@ -69,8 +76,16 @@ function render(data: any) {
   }
 
   const barColor = total >= 500000 ? '#ef4444' : overThreshold ? '#f59e0b' : '#3b82f6';
-  const stateLabel = conv?.runState === 'RUN_STATE_RUNNING' ? 'RUNNING' : 'IDLE';
-  const stateColor = conv?.runState === 'RUN_STATE_RUNNING' ? '#3b82f6' : '#10b981';
+  const stateLabel = conv?.runState === 'RUN_STATE_RUNNING'
+    ? 'RUNNING'
+    : conv?.runState === 'RUN_STATE_IDLE'
+      ? 'IDLE'
+      : 'UNKNOWN';
+  const stateColor = conv?.runState === 'RUN_STATE_RUNNING'
+    ? '#3b82f6'
+    : conv?.runState === 'RUN_STATE_IDLE'
+      ? '#10b981'
+      : '#6b7280';
 
   root.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">

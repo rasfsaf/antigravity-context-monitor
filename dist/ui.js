@@ -23761,6 +23761,7 @@ container holding the app. Specify either width or maxWidth, and either height o
   var chatRemindEnabled = true;
   var chatReminded = false;
   var pinnedConversationId = null;
+  var consecutiveIdlePolls = 0;
   function copyText(text) {
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {
@@ -23780,9 +23781,15 @@ container holding the app. Specify either width or maxWidth, and either height o
   async function maybeRemindInChat(total, threshold, isIdle) {
     if (total < threshold) {
       chatReminded = false;
+      consecutiveIdlePolls = 0;
       return;
     }
-    if (!chatRemindEnabled || !isIdle || chatReminded) return;
+    if (!isIdle) {
+      consecutiveIdlePolls = 0;
+      return;
+    }
+    consecutiveIdlePolls += 1;
+    if (!chatRemindEnabled || chatReminded || consecutiveIdlePolls < 2) return;
     if (!app.getHostCapabilities()?.message) return;
     chatReminded = true;
     try {
@@ -23811,14 +23818,14 @@ container holding the app. Specify either width or maxWidth, and either height o
     const pctThresh = Math.min(100, Math.round(total / threshold * 100));
     const pct1m = (total / 1e6 * 100).toFixed(1);
     const rem1m = Math.max(0, 1e6 - total);
-    const isIdle = !conv || conv.runState === "RUN_STATE_IDLE";
+    const isIdle = conv?.runState === "RUN_STATE_IDLE";
     const overThreshold = total >= threshold;
     if (pinnedConversationId && dataCid === pinnedConversationId) {
       void maybeRemindInChat(total, threshold, isIdle);
     }
     const barColor = total >= 5e5 ? "#ef4444" : overThreshold ? "#f59e0b" : "#3b82f6";
-    const stateLabel = conv?.runState === "RUN_STATE_RUNNING" ? "RUNNING" : "IDLE";
-    const stateColor = conv?.runState === "RUN_STATE_RUNNING" ? "#3b82f6" : "#10b981";
+    const stateLabel = conv?.runState === "RUN_STATE_RUNNING" ? "RUNNING" : conv?.runState === "RUN_STATE_IDLE" ? "IDLE" : "UNKNOWN";
+    const stateColor = conv?.runState === "RUN_STATE_RUNNING" ? "#3b82f6" : conv?.runState === "RUN_STATE_IDLE" ? "#10b981" : "#6b7280";
     root.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
       <div style="font-weight:600;font-size:14px;">Context Monitor</div>

@@ -158,7 +158,7 @@ async function checkAndNotify() {
   }
   if (notifiedConversations.has(tokens.conversationId)) return;
   const conv = await getConversationState(tokens.conversationId);
-  if (conv && conv.runState !== 'RUN_STATE_IDLE') return;
+  if (!conv || conv.runState !== 'RUN_STATE_IDLE') return;
   notifiedConversations.add(tokens.conversationId);
   const k = `${(tokens.totalContext / 1000).toFixed(0)}k`;
   sendWindowsAlert(
